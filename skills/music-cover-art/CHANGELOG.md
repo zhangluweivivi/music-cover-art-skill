@@ -3,7 +3,7 @@
 ## 1.0.0 · 2026-12-11 · 首次开源
 - 参考图驱动：从公开封面库挑选候选参考图，由用户选定，交给 MiniMax-H3-Image（1–16 张任意参考图）生图。
 - 审美画像：唯一来源是封面库管理员持续标注的"喜欢 / 不喜欢"，集中聚合后发布在 `https://www.zerozone.online/cover-library/taste_profile.md`；每次运行读取最新版。
-- 不绑定具体 agent；通过 `npx skills add zhangluweivivi/skills --skill music-cover-art` 安装。
+- 不绑定具体 agent；通过 `npx skills add zhangluweivivi/music-cover-art-skill --skill music-cover-art` 安装。
 - 脚本：`fetch_refs.py`（读画像、挑候选参考图）、`h3_gen.py`（生图）、`finish_cover.py`（裁切导出，支持 macOS / Windows / Linux 字体）、`admin/taste_sheets.py`（管理员更新画像用）。
 - 脚本在非 UTF-8 终端下也能正常输出中文。
 
