@@ -1,4 +1,4 @@
-# skills
+# music-cover-art
 
 zhangluweivivi 的开源 Agent Skills。适用于 Claude Code、Codex、Cursor、OpenCode 等支持 Agent Skills 的 agent。
 
