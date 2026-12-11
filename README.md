@@ -1,8 +1,8 @@
 # music-cover-art
 
-zhangluweivivi 的开源 Agent Skills。适用于 Claude Code、Codex、Cursor、OpenCode 等支持 Agent Skills 的 agent。
+适用于 Claude Code、Codex、Cursor、OpenCode 等支持 Agent Skills 的 agent。
 
-Open-source agent skills by zhangluweivivi, for any agent that supports Agent Skills (Claude Code, Codex, Cursor, OpenCode, …).
+any agent that supports Agent Skills (Claude Code, Codex, Cursor, OpenCode, …).
 
 ## music-cover-art · 音乐封面生成
 
@@ -10,8 +10,7 @@ Open-source agent skills by zhangluweivivi, for any agent that supports Agent Sk
 
 Generates 1–3 album covers (1080×1080 WebP) for a song. The agent asks what the song is about, its mood and genre, lets you pick reference covers from a curated public library, generates with MiniMax-H3-Image from those references, reviews the results and delivers.
 
-- 封面库 / Cover library：https://www.zerozone.online/?tab=covers
-- 审美画像 / Taste profile：https://www.zerozone.online/cover-library/taste_profile.md （由封面库管理员持续标注聚合 / aggregated from the curator's ongoing likes and dislikes）
+- 封面参考数据 / Cover library：https://www.zerozone.online/?tab=covers
 
 ### 安装 / Install
 
