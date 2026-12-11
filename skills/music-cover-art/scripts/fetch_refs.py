@@ -34,6 +34,8 @@ def load(base):
     items = json.loads(get(base, "cover-library/data.json"))["items"]
     try:
         votes = json.loads(get(base, "covers-api/votes" if base.startswith("http") else "votes.json"))
+        # 本地目录里的 votes.json 是服务端原始格式 {id: {"v": 1/-1, "t": 时间}}，统一成 {id: 1/-1}
+        votes = {k: (v.get("v") if isinstance(v, dict) else v) for k, v in votes.items()}
     except Exception:
         votes = {}
     return items, votes
@@ -77,7 +79,9 @@ def cmd_candidates(a):
     font = None
     for fp in ["/System/Library/Fonts/PingFang.ttc", "C:/Windows/Fonts/msyh.ttc",
                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-               "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc"]:
+               "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+               "/usr/share/fonts/wqy-microhei/wqy-microhei.ttc",
+               "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc"]:
         if os.path.exists(fp):
             font = ImageFont.truetype(fp, 20); break
     for i, d in enumerate(picked):
@@ -88,7 +92,10 @@ def cmd_candidates(a):
         im = Image.open(io.BytesIO(b)).convert("RGB"); im.thumbnail((T, T))
         x, y = (i % 4) * T, (i // 4) * (T + 40)
         sheet.paste(im, (x + (T - im.width) // 2, y + (T - im.height) // 2))
-        draw.text((x + 8, y + T + 8), "%s  %s" % (key, d["t"][:22]), fill="black", font=font)
+        label = "%s  %s" % (key, d["t"][:22])
+        if font is None:  # 没有中文字体时默认字体只支持拉丁字符，只写字母编号
+            label = label.encode("latin-1", "ignore").decode("latin-1").strip() or key
+        draw.text((x + 8, y + T + 8), label, fill="black", font=font)
         meta.append({"key": key, "file": path, "title": d["t"], "author": d["c"], "genre": d["k"],
                      "tags": d.get("g", "")[:120], "liked": votes.get(d["i"]) == 1,
                      "source": "https://suno.com/song/" + d["i"]})
