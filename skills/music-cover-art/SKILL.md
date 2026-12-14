@@ -75,8 +75,13 @@ python3 scripts/fetch_refs.py genres      # 各分类的封面数和被标"喜�
 python3 scripts/fetch_refs.py candidates --out covers/<slug>/ref --genre <分类> --keyword "<英文关键词,逗号分隔>" --n 8
 ```
 - `--genre` 用 `genres` 列出的分类名（可以只写一部分，如"嘻哈"）；`--keyword` 写曲风和情绪的英文关键词（如 `trap,dance,confident`）。
-- 脚本优先选管理员标了"喜欢"的同类封面，不够时补同类未标注的，**绝不选标了"不喜欢"的**。原图下载到 `ref/A.jpg`、`B.jpg`…，并拼成 `ref/ref_choices.jpg`，同时输出每张的作者和出处。
+- 脚本优先选管理员标了"喜欢"的同类封面，不够时补同类未标注的，**绝不选标了"不喜欢"的**。用缩略图拼成 `ref/ref_choices.jpg`（编号 A、B…），候选信息存进 `ref/candidates.json`，同时输出每张的作者和出处。
 - 把 `ref_choices.jpg` 发给用户，请用户选 1–3 张，每个选项附一句"这张的什么值得借"。
+- 用户选定后，只下载选中的原图作为生图参考：
+  ```bash
+  python3 scripts/fetch_refs.py pick --out covers/<slug>/ref --keys A,C
+  ```
+  原图保存为 `ref/A.jpg`、`ref/C.jpg`…（扩展名以输出为准）。
 - 用户自己带了参考图，也可以直接用，放进 `ref/`。
 
 ### 3. 写提示词（每张参考图对应一个方向）
