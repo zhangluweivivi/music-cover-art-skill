@@ -4,8 +4,10 @@
   python3 finish_cover.py analyze IMG                      # 输出留白率、主色数、各区域繁忙度(JSON)
   python3 finish_cover.py finish IMG OUT.webp [--title T] [--artist A]
           [--mode display|caption|script] [--zone auto|top|bottom|middle]
-          [--color auto|#RRGGBB]
-  不传 --title 则只裁切+导出纯画面。输出固定 1080x1080 WebP，自动压到 <3MB。
+          [--color auto|#RRGGBB] [--ratio 1:1] [--size 1080x1080] [--format webp|png]
+  不传 --title 则只裁切+导出纯画面。默认 1:1、1080x1080、WebP（自动压到 <3MB）。
+  比例和分辨率见 cover_specs.py；按比例居中裁切，比生图尺寸大时用 LANCZOS 放大。
+  PNG 为无损，不做体积压缩。--title 后期排版只支持 1:1；其他比例请让模型直接在画面里写字。
 """
 import sys, json, argparse, colorsys, os, unicodedata
 from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageOps, ImageStat, ImageChops
@@ -184,6 +186,7 @@ def place(zone, block_h, margin):
 
 def typeset(img, title, artist, mode, zone, color):
     d = ImageDraw.Draw(img)
+    k = SIZE / 1080  # 字号按 1080 设计，其他分辨率等比缩放
     cjk = has_cjk(title)
     if mode == "script" and (cjk or len(title.split()) > 2):
         mode = "caption"  # 手写体只适合1–2个拉丁词
@@ -195,12 +198,12 @@ def typeset(img, title, artist, mode, zone, color):
         max_h = SIZE * (0.40 if zone == "middle" else 0.34)
         lk = 1.0 if cjk else 0.92
         def fit(ls):
-            s = 400
-            while s > 40:
+            s = int(400 * k)
+            while s > 40 * k:
                 f = load_font(font_kind, s)
                 if max(text_w(d, ln, f) for ln in ls) <= SIZE * 0.86 and int(s * lk) * len(ls) <= max_h:
                     return s, f
-                s -= 6
+                s -= max(1, int(6 * k))
             return s, load_font(font_kind, s)
         options = [lines] + ([[title]] if len(lines) > 1 else [])
         size, f, lines = max(((*fit(ls), ls) for ls in options), key=lambda t: t[0])
@@ -213,26 +216,26 @@ def typeset(img, title, artist, mode, zone, color):
             y += lh
     elif mode == "caption":
         s = title if cjk else title.upper()
-        size = 30 if cjk else 26
+        size = int((30 if cjk else 26) * k)
         f = load_font("cjk_caption" if cjk else "caption", size)
         tr = size * (0.5 if cjk else 0.42)
         w = text_w(d, s, f, tr)
-        while w > SIZE * 0.8 and size > 16:
-            size -= 2; f = load_font("cjk_caption" if cjk else "caption", size)
+        while w > SIZE * 0.8 and size > 16 * k:
+            size -= max(1, int(2 * k)); f = load_font("cjk_caption" if cjk else "caption", size)
             tr = size * (0.5 if cjk else 0.42); w = text_w(d, s, f, tr)
         sub = (artist or "").upper()
         fs = load_font("cjk_caption" if has_cjk(sub) else "caption", int(size * 0.62))
         block_h = size + (int(size * 1.4) if sub else 0)
         y = place(zone, block_h, int(SIZE * 0.13))
-        fill = pick_color(img, (0, max(y - 20, 0), SIZE, min(y + block_h + 20, SIZE)), color)
+        fill = pick_color(img, (0, max(y - int(20 * k), 0), SIZE, min(y + block_h + int(20 * k), SIZE)), color)
         draw_tracked(d, ((SIZE - w) / 2, y), s, f, fill, tr)
         if sub:
             tr2 = size * 0.35; w2 = text_w(d, sub, fs, tr2)
             draw_tracked(d, ((SIZE - w2) / 2, y + int(size * 1.6)), sub, fs, fill, tr2)
     else:  # script
-        f = load_font("script", 120)
+        f = load_font("script", int(120 * k))
         x, y = int(SIZE * 0.06), int(SIZE * 0.05) if zone != "bottom" else int(SIZE * 0.80)
-        fill = pick_color(img, (x, y, x + 500, y + 160), color)
+        fill = pick_color(img, (x, y, x + int(500 * k), y + int(160 * k)), color)
         d.text((x, y), title, font=f, fill=fill)
     return img
 
@@ -256,6 +259,10 @@ def save_webp(img, out):
             return q, os.path.getsize(out)
     return q, os.path.getsize(out)
 
+def fit_to(img, w, h):
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    return ImageOps.fit(img, (w, h), Image.LANCZOS, centering=(0.5, 0.5))
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["analyze", "finish"])
@@ -264,17 +271,37 @@ def main():
     ap.add_argument("--mode", default="caption", choices=["display", "caption", "script"])
     ap.add_argument("--zone", default="auto", choices=["auto", "top", "bottom", "middle"])
     ap.add_argument("--color", default="auto")
+    ap.add_argument("--ratio"); ap.add_argument("--size"); ap.add_argument("--format")
     a = ap.parse_args()
     img = Image.open(a.img)
     if a.cmd == "analyze":
         print(json.dumps(analyze(img), ensure_ascii=False, indent=1)); return
-    sq = to_square(img)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from cover_specs import resolve, parse_size
+    try:
+        spec = resolve(a.ratio, a.size, a.format or (os.path.splitext(a.out)[1].lstrip(".") or None))
+    except ValueError as e:
+        sys.exit(str(e))
+    w, h = parse_size(spec["size"])
+    src = "%dx%d" % img.size
     if a.title:
+        if spec["ratio"] != "1:1":
+            sys.exit("--title 后期排版只支持 1:1；其他比例请让模型直接在画面里写字")
+        global SIZE
+        SIZE = w  # 直接在目标分辨率上排版，字不会被放大糊掉
+        sq = to_square(img)
         zone = a.zone if a.zone != "auto" else analyze(sq)["calmest_zone"]
-        sq = typeset(sq, a.title, a.artist, a.mode, zone, a.color)
-    q, size = save_webp(sq, a.out)
-    print(json.dumps({"out": a.out, "size": f"{sq.width}x{sq.height}", "quality": q,
-                      "bytes": size, "under_3MB": size < MAX_BYTES}, ensure_ascii=False))
+        out_img = typeset(sq, a.title, a.artist, a.mode, zone, a.color)
+    else:
+        out_img = fit_to(img, w, h)
+    if spec["format"] == "png":
+        out_img.save(a.out, "PNG")
+        q, size = None, os.path.getsize(a.out)
+    else:
+        q, size = save_webp(out_img, a.out)
+    print(json.dumps({"out": a.out, "ratio": spec["ratio"], "size": f"{out_img.width}x{out_img.height}",
+                      "format": spec["format"], "source": src, "upscaled": w > img.size[0] or h > img.size[1],
+                      "quality": q, "bytes": size, "under_3MB": size < MAX_BYTES}, ensure_ascii=False))
 
 if __name__ == "__main__":
     main()

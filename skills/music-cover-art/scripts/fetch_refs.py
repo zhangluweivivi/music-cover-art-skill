@@ -12,6 +12,11 @@
       用缩略图拼成 out/ref_choices.jpg（编号 A、B…），候选信息存到 out/candidates.json 并打印。
   python3 fetch_refs.py pick --out ref/ --keys A,C
       用户选定后，只下载这几张的原图到 out/A.jpg、C.jpg…，作为生图参考图。
+  python3 fetch_refs.py snapshot --out DIR
+      把封面数据、标注、审美画像拉一份到本地 DIR（批量时只拉一次）；之后用 --base DIR 读取，
+      图片在本地没有时自动回源下载。
+  candidates 可加 --exclude FILE（JSON 数组，要排除的封面 ID，如其他专辑用过的参考图）。
+  candidates 的输出含 match：ok = 有同类"喜欢"的封面；weak = 只有同类未标注的；low = 没有同类。
 """
 import argparse, gzip, io, json, os, sys, urllib.request, urllib.error
 
@@ -31,7 +36,11 @@ def get(base, path, raw=False):
         if r.headers.get("Content-Encoding") == "gzip":  # 服务器压缩传输时解压
             b = gzip.decompress(b)
     else:
-        b = open(os.path.join(base, path.lstrip("/")), "rb").read()
+        f = os.path.join(base, path.lstrip("/"))
+        snap = os.path.join(base, "snapshot.json")
+        if not os.path.exists(f) and os.path.exists(snap):  # 快照里没有的图片，回源下载
+            return get(json.load(open(snap, encoding="utf-8"))["origin"], path, raw)
+        b = open(f, "rb").read()
     return b if raw else b.decode("utf-8")
 
 
@@ -71,11 +80,15 @@ def cmd_candidates(a):
         s = 10 if (a.genre and a.genre in d["k"]) else 0  # 分类优先，支持写"嘻哈"这样的部分名称
         return s + sum(1 for k in kws if k in text)
 
-    pool = [d for d in items if votes.get(d["i"]) != -1]          # 绝不用"不喜欢"的
+    exclude = set(json.load(open(a.exclude, encoding="utf-8"))) if a.exclude and os.path.exists(a.exclude) else set()
+    pool = [d for d in items if votes.get(d["i"]) != -1 and d["i"] not in exclude]  # 绝不用"不喜欢"的，也不用被排除的
     liked = sorted([d for d in pool if votes.get(d["i"]) == 1], key=score, reverse=True)
-    picked = [d for d in liked if score(d) > 0] or liked
+    hits = [d for d in liked if score(d) > 0]
+    others = sorted([d for d in pool if votes.get(d["i"]) != 1 and score(d) > 0], key=score, reverse=True)
+    match = "ok" if hits else ("weak" if others else "low")
+    picked = hits or liked
     if len(picked) < a.n:                                         # 不够时从未标注的同类里补
-        picked += sorted([d for d in pool if votes.get(d["i"]) != 1 and score(d) > 0], key=score, reverse=True)
+        picked += others
     picked = picked[:a.n]
     os.makedirs(a.out, exist_ok=True)
     T, meta = 360, []
@@ -102,12 +115,25 @@ def cmd_candidates(a):
         if font is None:  # 没有中文字体时默认字体只支持拉丁字符，只写字母编号
             label = label.encode("latin-1", "ignore").decode("latin-1").strip() or key
         draw.text((x + 8, y + T + 8), label, fill="black", font=font)
-        meta.append({"key": key, "id": d["i"], "ext": d["x"], "title": d["t"], "author": d["c"], "genre": d["k"],
+        meta.append({"key": key, "id": d["i"], "ext": d["x"], "score": score(d), "title": d["t"], "author": d["c"], "genre": d["k"],
                      "tags": d.get("g", "")[:120], "liked": votes.get(d["i"]) == 1,
                      "source": "https://suno.com/song/" + d["i"]})
     sheet_path = os.path.join(a.out, "ref_choices.jpg"); sheet.save(sheet_path, quality=88)
     json.dump(meta, open(os.path.join(a.out, "candidates.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-    print(json.dumps({"sheet": sheet_path, "candidates": meta}, ensure_ascii=False, indent=1))
+    print(json.dumps({"sheet": sheet_path, "match": match, "candidates": meta}, ensure_ascii=False, indent=1))
+
+
+def cmd_snapshot(a):
+    os.makedirs(os.path.join(a.out, "cover-library"), exist_ok=True)
+    for path in ("cover-library/data.json", "cover-library/taste_profile.md"):
+        open(os.path.join(a.out, path), "wb").write(get(a.base, path, raw=True))
+    votes = get(a.base, "covers-api/votes" if a.base.startswith("http") else "votes.json", raw=True)
+    open(os.path.join(a.out, "votes.json"), "wb").write(votes)
+    origin = a.base
+    if not a.base.startswith("http") and os.path.exists(os.path.join(a.base, "snapshot.json")):
+        origin = json.load(open(os.path.join(a.base, "snapshot.json"), encoding="utf-8"))["origin"]
+    json.dump({"origin": origin, "time": int(__import__("time").time())}, open(os.path.join(a.out, "snapshot.json"), "w"))
+    print(json.dumps({"snapshot": a.out, "origin": origin, "covers": len(json.loads(get(a.out, "cover-library/data.json"))["items"])}, ensure_ascii=False))
 
 
 def cmd_pick(a):
@@ -125,11 +151,12 @@ def cmd_pick(a):
 
 
 ap = argparse.ArgumentParser()
-ap.add_argument("cmd", choices=["profile", "genres", "candidates", "pick"])
+ap.add_argument("cmd", choices=["profile", "genres", "candidates", "pick", "snapshot"])
 ap.add_argument("--base", default=os.environ.get("COVER_LIBRARY", "https://www.zerozone.online"))
 ap.add_argument("--out", default="ref")
 ap.add_argument("--genre"); ap.add_argument("--keyword"); ap.add_argument("--n", type=int, default=8)
 ap.add_argument("--keys", help="pick 用：选中的候选编号，如 A,C")
+ap.add_argument("--exclude", help="candidates 用：要排除的封面 ID 列表（JSON 文件）")
 a = ap.parse_args()
 for _k in ("genre", "keyword"):  # 非 UTF-8 终端传入的中文参数还原成正常字符串
     _v = getattr(a, _k)
@@ -139,6 +166,6 @@ for _k in ("genre", "keyword"):  # 非 UTF-8 终端传入的中文参数还原�
         except Exception:
             pass
 try:
-    {"profile": cmd_profile, "genres": cmd_genres, "candidates": cmd_candidates, "pick": cmd_pick}[a.cmd](a)
+    {"profile": cmd_profile, "genres": cmd_genres, "candidates": cmd_candidates, "pick": cmd_pick, "snapshot": cmd_snapshot}[a.cmd](a)
 except urllib.error.URLError as e:
     sys.exit("无法访问封面库 %s：%s。可用 --base 或环境变量 COVER_LIBRARY 换成可访问的地址或本地目录。" % (a.base, e))

@@ -1,11 +1,15 @@
 ---
 name: music-cover-art
-description: 为音乐作品生成 1–3 张专辑封面（1080×1080 WebP，<3MB）。先弄清歌曲内容、情绪、曲风（已知或能推断的不再问），再按公开封面库的审美画像挑同类封面让用户选参考图，用支持多参考图的生图模型（默认 MiniMax-H3-Image）按参考图生图。用户说做封面、生成封面图、专辑封面、歌曲封面、cover art 时使用。
+description: 为音乐作品生成 1–3 张专辑封面（1080×1080 WebP，<3MB）。先弄清歌曲内容、情绪、曲风（已知或能推断的不再问），再按公开封面库的审美画像挑同类封面让用户选参考图，用支持多参考图的生图模型（默认 MiniMax-H3-Image）按参考图生图。用户说做封面、生成封面图、专辑封面、歌曲封面、cover art 时使用；也可由批量生产音乐作品的上游流程以自动模式调用（传入 mode=auto 的简报，不提问，支持多种比例、分辨率和 WebP/PNG）。
 ---
 
 # 音乐封面生成（参考图驱动）
 
 **核心思路**：好看由用户挑的参考图保证，对味由歌曲信息保证，审美标准由封面库管理员持续标注的数据保证。执行者不自己发明隐喻和概念，只负责弄清楚、找参考、写简单准确的提示词、看图把关。
+
+**两种模式**：
+- **手动模式**（默认）：在对话里根据用户意图往下走，缺信息才问，参考图由用户挑。按第三节执行。
+- **自动模式**：只在上游（批量生产音乐作品的流程或编排 agent）**明确传入 `"mode": "auto"` 的简报**时启用，全程不向人提问。按第四节执行。不要因为"看起来没人在"就自行进入自动模式。
 
 "执行者"指运行本 skill 的 agent，需要能运行命令、读写文件、查看图片、向用户提问、把文件发给用户。有选项式提问工具就用，没有就在对话里列出选项。下文脚本路径都相对于本 skill 的目录（`scripts/…`）。
 
@@ -110,14 +114,87 @@ python3 <skill目录>/scripts/h3_gen.py --prompt "<提示词>" --ref ref/A.jpg -
 - 两张都不行就改提示词重出，最多 2 次。通常是"新内容"太复杂，删掉多余元素；或者继承的美术方向写得不够具体，补上。
 
 ### 6. 导出与交付
-- `python3 <skill目录>/scripts/finish_cover.py finish raw/d1_1.jpg out/1_<方向名>.webp`：裁成 1080×1080，自动压到 3MB 以内。画面里已有字就不再排版；需要后期加字用 `--title "<歌名>" --mode display|caption|script`。
+- `python3 <skill目录>/scripts/finish_cover.py finish raw/d1_1.jpg out/1_<方向名>.webp`：默认裁成 1:1、1080×1080 的 WebP，自动压到 3MB 以内。用户要别的规格时加 `--ratio 3:4 --size 2250x3000 --format png`（可选规格见 `python3 scripts/cover_specs.py`）；非 1:1 时第 4 步生图要用 `cover_specs.py` 给出的对应生图尺寸（如 3:4 用 `--size 1536x2048`）。画面里已有字就不再排版；需要后期加字用 `--title "<歌名>" --mode display|caption|script`（只支持 1:1）。
 - 把每张成图和候选对比图发给用户。每张附一行：方向名 · 参考了哪张（作者、出处）· 画了什么。
 - 请用户说哪张最接近、哪里不对。
 - 用用户的语言回复。
 
 ---
 
-## 四、仅限封面库管理员：更新审美画像
+## 四、自动模式（上游批量调用）
+
+用于"批量生产完整音乐作品"的流程中，封面是和写词、作曲并行的一环。原则、一票否决、审美画像与手动模式完全相同；区别是信息来自上游简报、参考图由执行者自己选、结果写成文件交回上游。
+
+### 输入：上游简报 `brief.json`
+```json
+{
+  "mode": "auto",
+  "task_id": "T20261215-01",
+  "album": "专辑名（可选；同一专辑共用参考图和配色，没有时按 task_id 分组）",
+  "songs": [
+    {"title": "歌名", "lyrics": "歌词或一句话主题", "style": "曲风或 Suno 风格提示词",
+     "mood": "情绪（可选）", "prefs": "封面偏好（可选，如：不露脸，不要唐装）"}
+  ],
+  "refs": ["上游自带参考图的本地路径或 URL（可选，优先级最高）"],
+  "output": {"ratio": "1:1", "size": "1080x1080", "format": "webp", "count": 1},
+  "title_text": false
+}
+```
+- `output` 全部可省，默认 1:1、1080×1080、WebP、每首 1 张。比例可选 1:1、3:4、4:3、9:16、16:9、2:3、3:2；各比例的常用分辨率（含 3000×3000 发行规格）见 `python3 scripts/cover_specs.py`。比例和分辨率必须一致。
+- `title_text` 默认 false：画面不写字。为 true 时让模型在画面里写歌名（`the text reads exactly "歌名"`）。
+- 缺字段不提问：情绪能从歌词推断就推断；推断不了按曲风默认；所有推断写进结果的 `assumptions`。
+
+### 步骤
+1. **准备（整批一次）**：
+   ```bash
+   python3 scripts/batch.py init --brief brief.json --out <批次目录>
+   ```
+   整批只拉一次封面库数据（快照在 `<批次目录>/_library`），为每首歌建 `ref/raw/out`，并在 `plan.json` 里给出每首歌的参考图来源 `ref_source`：
+   - `upstream`：上游带了参考图，已放进 `ref/`，直接用。
+   - `group`：同组（同一任务 / 同一专辑）之前已选定参考图，已放进 `ref/`，直接复用；同时复用 `group_style` 里的美术方向和配色。
+   - `library`：去封面库挑（第 2 步）。
+   - `none`：封面库不可用，不用参考图，状态记为 `degraded`。
+2. **自己挑参考图**（只对 `library`）：同组的歌只挑一次，组内第一首挑好后其余歌曲复用。
+   ```bash
+   python3 scripts/fetch_refs.py candidates --base <批次目录>/_library --out <歌目录>/ref --genre <分类> --keyword "<关键词>" --exclude <批次目录>/_library/exclude.json --n 8
+   ```
+   - `--exclude` 排除了其他任务、其他专辑用过的参考图，避免撞脸。
+   - 输出的 `match` 为 `low`（封面库里没有同类）时：**不用参考图**，按审美画像生成，状态记为 `no_ref`，并加标记"参考匹配度低"。
+   - 否则亲眼看 `ref_choices.jpg`，按歌曲情绪和审美画像选 1 张（风格接近可 2 张），写下选择理由；再 `fetch_refs.py pick --keys A` 下载原图。
+   - 选定后记账，让同组后续歌曲复用：
+     ```bash
+     python3 scripts/batch.py record --out <批次目录> --song-dir <歌目录> --keys A --direction "<继承的美术方向>" --palette "<主色>"
+     ```
+3. **生图**：提示词结构同手动模式第 3 步；同组歌曲沿用同一段美术方向和配色描述，只换"新内容"。`h3_gen.py --size` 用 `plan.json` 里 `spec.gen` 的生图尺寸，每首出 2 张候选（`count` > 1 时按方向数加倍）。
+4. **自己把关**：同手动模式第 5 步。两张都不合格就改提示词重出，最多 2 次；仍不合格就交最好的一张，标记"质量存疑"。
+5. **导出**：`finish_cover.py finish ... --ratio <ratio> --size <size> --format <format>`，规格取 `plan.json` 的 `spec`。
+6. **写结果** `<歌目录>/cover.json`：
+   ```json
+   {
+     "song": "歌名",
+     "status": "ok | no_ref | degraded | failed",
+     "ref_source": "upstream | group | library | none",
+     "match": "ok | weak | low",
+     "refs": [{"title": "…", "author": "…", "source": "https://suno.com/song/…", "why": "选择理由"}],
+     "covers": [{"file": "out/1_xxx.webp", "prompt": "…"}],
+     "spec": {"ratio": "1:1", "size": "1080x1080", "format": "webp"},
+     "flags": ["需要人工看的原因，没有就留空"],
+     "assumptions": ["情绪由歌词推断为…"],
+     "notes": "…"
+   }
+   ```
+   `flags` 写这些情况：参考匹配度低、重出过、质量存疑、擦边一票否决、从小图放大到发行尺寸。生图接口失败（重试 1 次后）写 `status: failed` 和原因，不要卡住整批。
+7. **整批汇总**：
+   ```bash
+   python3 scripts/batch.py report --out <批次目录>
+   ```
+   生成 `review.html`（人工抽查页：需要复核的排在最前、红框标出，附成图、参考图出处和原因）和 `summary.json`（给上游程序读）。把这两个文件的路径和"共 N 首，建议人工复核 M 首"交回上游。
+
+**记账文件**：同组复用、跨组去重依赖 `~/.music-cover-art/ledger.json`。多台机器或多个 agent 共同生产时，用环境变量 `MCA_LEDGER` 指向同一个共享文件。
+
+---
+
+## 五、仅限封面库管理员：更新审美画像
 
 只有封面库管理员（持有管理员口令、能访问标注数据）执行这一节；普通用户跳过。
 
